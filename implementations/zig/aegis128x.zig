@@ -39,6 +39,14 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
 
         const AesBlockX = AesBlockMulti(degree);
         const blockx_length = AesBlockX.block_length;
+
+        fn repeatBlock(block: *const [16]u8) AesBlockX {
+            var bytes: [blockx_length]u8 = undefined;
+            inline for (0..degree) |i| {
+                @memcpy(bytes[i * 16 ..][0..16], block);
+            }
+            return AesBlockX.fromBytes(&bytes);
+        }
         const rate = blockx_length * 2;
 
         const State = [8]AesBlockX;
@@ -64,12 +72,12 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
         }
 
         fn init(key: [key_length]u8, nonce: [nonce_length]u8) Self {
-            const c0_v = AesBlockX.fromBytes(&[16]u8{ 0x00, 0x01, 0x01, 0x02, 0x03, 0x05, 0x08, 0x0d, 0x15, 0x22, 0x37, 0x59, 0x90, 0xe9, 0x79, 0x62 } ** degree);
-            const c1_v = AesBlockX.fromBytes(&[16]u8{ 0xdb, 0x3d, 0x18, 0x55, 0x6d, 0xc2, 0x2f, 0xf1, 0x20, 0x11, 0x31, 0x42, 0x73, 0xb5, 0x28, 0xdd } ** degree);
-            const key_v = AesBlockX.fromBytes(&(key ** degree));
-            const nonce_v = AesBlockX.fromBytes(&(nonce ** degree));
+            const c0_v = repeatBlock(&.{ 0x00, 0x01, 0x01, 0x02, 0x03, 0x05, 0x08, 0x0d, 0x15, 0x22, 0x37, 0x59, 0x90, 0xe9, 0x79, 0x62 });
+            const c1_v = repeatBlock(&.{ 0xdb, 0x3d, 0x18, 0x55, 0x6d, 0xc2, 0x2f, 0xf1, 0x20, 0x11, 0x31, 0x42, 0x73, 0xb5, 0x28, 0xdd });
+            const key_v = repeatBlock(&key);
+            const nonce_v = repeatBlock(&nonce);
             const ctx_v = ctx_v: {
-                var contexts_bytes = [_]u8{0} ** blockx_length;
+                var contexts_bytes = @as([blockx_length]u8, @splat(0));
                 for (0..degree) |i| {
                     contexts_bytes[i * 16] = @intCast(i);
                     contexts_bytes[i * 16 + 1] = @intCast(degree - 1);
@@ -134,7 +142,7 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
             const s = self.s;
             const z0 = s[6].xorBlocks(s[1]).xorBlocks(s[2].andBlocks(s[3]));
             const z1 = s[2].xorBlocks(s[5]).xorBlocks(s[6].andBlocks(s[7]));
-            var pad = [_]u8{0} ** rate;
+            var pad = @as([rate]u8, @splat(0));
             @memcpy(pad[0..cn.len], cn);
             const t0 = AesBlockX.fromBytes(pad[0..blockx_length]);
             const t1 = AesBlockX.fromBytes(pad[blockx_length..rate]);
@@ -202,7 +210,7 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
                 aegis.absorb(ad[i..][0..rate]);
             }
             if (ad.len % rate != 0) {
-                var pad = [_]u8{0} ** rate;
+                var pad = @as([rate]u8, @splat(0));
                 @memcpy(pad[0 .. ad.len % rate], ad[i..]);
                 aegis.absorb(&pad);
             }
@@ -212,7 +220,7 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
                 @memcpy(ct[i..][0..rate], &aegis.enc(msg[i..][0..rate]));
             }
             if (msg.len % rate != 0) {
-                var pad = [_]u8{0} ** rate;
+                var pad = @as([rate]u8, @splat(0));
                 @memcpy(pad[0 .. msg.len % rate], msg[i..]);
                 @memcpy(ct[i..], aegis.enc(&pad)[0 .. msg.len % rate]);
             }
@@ -238,7 +246,7 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
                 aegis.absorb(ad[i..][0..rate]);
             }
             if (ad.len % rate != 0) {
-                var pad = [_]u8{0} ** rate;
+                var pad = @as([rate]u8, @splat(0));
                 @memcpy(pad[0 .. ad.len % rate], ad[i..]);
                 aegis.absorb(&pad);
             }
@@ -252,8 +260,8 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
             }
 
             const expected_tag = aegis.finalize(ad.len, msg.len);
-            if (!crypto.utils.timingSafeEql([expected_tag.len]u8, expected_tag, tag)) {
-                crypto.utils.secureZero(u8, msg);
+            if (!crypto.timing_safe.eql([expected_tag.len]u8, expected_tag, tag)) {
+                crypto.secureZero(u8, msg);
                 return error.AuthenticationFailed;
             }
         }
@@ -264,9 +272,9 @@ fn Aegis128X_(comptime degree: u7, comptime tag_bits: u9) type {
             nonce: ?[nonce_length]u8,
         ) void {
             assert(out.len <= msg_max_length);
-            var aegis = init(key, nonce orelse [_]u8{0} ** nonce_length);
+            var aegis = init(key, nonce orelse @as([nonce_length]u8, @splat(0)));
 
-            const zero = [_]u8{0} ** rate;
+            const zero = @as([rate]u8, @splat(0));
 
             var i: usize = 0;
             while (i + rate <= out.len) : (i += rate) {
